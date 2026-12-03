@@ -3,7 +3,7 @@ import logging
 
 import psycopg
 
-from app.db import DATABASE_URL
+from app.db import DATABASE_URL, TCP_SETTINGS
 log = logging.getLogger("uvicorn.error")
 
 clients = {}
@@ -20,7 +20,7 @@ async def broadcast(district_id):
 async def listen():
     while True:
         try:
-            async with await psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True) as conn:
+            async with await psycopg.AsyncConnection.connect(DATABASE_URL, autocommit=True, **TCP_SETTINGS) as conn:
                 await conn.execute("LISTEN district_changed")
                 async for notify in conn.notifies():
                     await broadcast(int(notify.payload))
