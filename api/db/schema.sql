@@ -57,6 +57,7 @@ CREATE TABLE incident (
     description  TEXT,                                       -- to be encrypted (delivery 3)
     severity     SMALLINT NOT NULL CHECK (severity BETWEEN 1 AND 5),  -- 1 = red ... 5 = blue
     status       incident_status NOT NULL DEFAULT 'pending',
+    idempotency_key UUID UNIQUE,                             -- one per form: retried POSTs don't duplicate
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

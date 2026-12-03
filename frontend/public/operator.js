@@ -6,6 +6,14 @@ let picked = null;
 let pickedMarker = null;
 let fitted = false;
 
+// crypto.randomUUID only exists on HTTPS/localhost; the fallback also works on the plain-HTTP VM IPs
+const newKey = () =>
+  crypto.randomUUID?.() ??
+  "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+    (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
+// Same key on every retry of this form → the API never creates the incident twice
+let formKey = newKey();
+
 $("who").textContent = user.name;
 $("logout").onclick = logout;
 
@@ -45,6 +53,8 @@ async function search(q) {
 
 $("create").onclick = async () => {
   if (!picked) return ($("message").textContent = "Choose an address from the list first.");
+  $("create").disabled = true;
+  $("message").textContent = "Creating...";
   try {
     const incident = await api("/incidents", {
       method: "POST",
@@ -56,8 +66,10 @@ $("create").onclick = async () => {
         victim_name: $("victim").value || null,
         description: $("description").value || null,
         severity: Number($("severity").value),
+        idempotency_key: formKey,
       },
     });
+    formKey = newKey();
     $("message").textContent = `Incident #${incident.id} created.`;
     for (const id of ["address", "victim", "description"]) $(id).value = "";
     if (pickedMarker) pickedMarker.remove();
@@ -65,7 +77,9 @@ $("create").onclick = async () => {
     $("location").textContent = "No address selected";
     refresh();
   } catch (err) {
-    $("message").textContent = "Error: " + err.message;
+    $("message").textContent = "Error: " + err.message + " (you can retry safely)";
+  } finally {
+    $("create").disabled = false;
   }
 };
 

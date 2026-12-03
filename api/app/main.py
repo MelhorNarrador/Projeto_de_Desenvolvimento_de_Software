@@ -2,6 +2,7 @@ import asyncio
 
 from contextlib import asynccontextmanager
 from typing import Literal
+from uuid import UUID
 
 import bcrypt
 from fastapi import FastAPI, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
@@ -130,6 +131,7 @@ class IncidentCreate(BaseModel):
     victim_name: str | None = None
     description: str | None = None
     severity: int = Field(ge=1, le=5)
+    idempotency_key: UUID
 
 
 @app.post("/incidents", status_code=201)
@@ -138,14 +140,18 @@ async def create_incident(body: IncidentCreate, background: BackgroundTasks):
         cur = await conn.execute(
             """
             INSERT INTO incident (district_id, created_by, latitude, longitude,
-                                  address, victim_name, description, severity)
+                                  address, victim_name, description, severity, idempotency_key)
             VALUES (%(district_id)s, %(created_by)s, %(latitude)s, %(longitude)s,
-                    %(address)s, %(victim_name)s, %(description)s, %(severity)s)
+                    %(address)s, %(victim_name)s, %(description)s, %(severity)s, %(idempotency_key)s)
+            ON CONFLICT (idempotency_key) DO NOTHING
             RETURNING *
             """,
             body.model_dump(),
         )
         incident = await cur.fetchone()
+        if incident is None:
+            cur = await conn.execute("SELECT * FROM incident WHERE idempotency_key = %s", (body.idempotency_key,))
+            return await cur.fetchone()
 
         await conn.execute(
             "INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES (%s, %s, %s, %s)",

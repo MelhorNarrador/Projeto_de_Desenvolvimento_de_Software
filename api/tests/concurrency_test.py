@@ -1,12 +1,13 @@
 """
 Fire N incidents at the same time, spread over the API replicas, to test concurrent dispatch.
-Usage: python3 api/scripts/concurrency_test.py [N] [district_id]   (replicas on ports 8000-8002)
+Usage: python3 api/tests/concurrency_test.py [N] [district_id]   (replicas on ports 8000-8002)
 """
 
 import json
 import random
 import sys
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 20
@@ -23,6 +24,7 @@ def create(i):
         "latitude": random.uniform(south, north),
         "longitude": random.uniform(west, east),
         "severity": random.randint(3, 5),
+        "idempotency_key": str(uuid.uuid4()),
     }
     req = urllib.request.Request(
         f"http://localhost:{PORTS[i % len(PORTS)]}/incidents",
