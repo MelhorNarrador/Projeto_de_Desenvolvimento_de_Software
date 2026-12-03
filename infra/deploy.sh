@@ -5,6 +5,8 @@ kubectl create configmap kairos-db-init \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl get secret kairos-jwt >/dev/null 2>&1 || \
   kubectl create secret generic kairos-jwt --from-literal=secret="$(openssl rand -hex 32)"
+kubectl get secret kairos-encryption >/dev/null 2>&1 || \
+  kubectl create secret generic kairos-encryption --from-literal=key="$(openssl rand -base64 32 | tr '+/' '-_')"
 kubectl -n cnpg-system scale deployment cnpg-controller-manager --replicas=3
 kubectl -n kube-system scale deployment coredns --replicas=3
 kubectl apply -f infra/

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.ai import astar
 from app.auth import check_district, create_token, current_user, decode_token, require_role
 from app.db import pool
+from app.encryption import decrypt_incident, encrypt
 from app import dispatch
 from app import realtime
 
@@ -100,7 +101,7 @@ async def list_incidents(district_id: int, user: dict = Depends(require_role("op
             """,
             (district_id,),
         )
-        return await cur.fetchall()
+        return [decrypt_incident(row) for row in await cur.fetchall()]
 
 
 @app.get("/incidents/{incident_id}")
@@ -118,7 +119,7 @@ async def get_incident(incident_id: int, user: dict = Depends(current_user)):
                 raise HTTPException(status_code=403, detail="Not your mission")
         else:
             check_district(user, incident["district_id"])
-        return incident
+        return decrypt_incident(incident)
 
 
 class Login(BaseModel):
@@ -161,7 +162,12 @@ class IncidentCreate(BaseModel):
 async def create_incident(
     body: IncidentCreate, background: BackgroundTasks, user: dict = Depends(require_role("operator"))
 ):
-    params = body.model_dump() | {"district_id": user["district_id"], "created_by": user["id"]}
+    params = body.model_dump() | {
+        "district_id": user["district_id"],
+        "created_by": user["id"],
+        "victim_name": encrypt(body.victim_name),
+        "description": encrypt(body.description),
+    }
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -183,7 +189,7 @@ async def create_incident(
             incident = await cur.fetchone()
             if incident is None:
                 raise HTTPException(status_code=409, detail="Idempotency key already used")
-            return incident
+            return decrypt_incident(incident)
 
         await conn.execute(
             "INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES (%s, %s, %s, %s)",
@@ -191,7 +197,7 @@ async def create_incident(
         )
 
     background.add_task(dispatch.request_dispatch, user["district_id"])
-    return incident
+    return decrypt_incident(incident)
 
 
 @app.post("/units/{unit_id}/start-shift", status_code=200)

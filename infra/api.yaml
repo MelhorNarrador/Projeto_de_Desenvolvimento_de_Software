@@ -28,6 +28,11 @@ spec:
                 secretKeyRef:
                   name: kairos-jwt
                   key: secret
+            - name: ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: kairos-encryption
+                  key: key
           readinessProbe:
             httpGet:
               path: /health

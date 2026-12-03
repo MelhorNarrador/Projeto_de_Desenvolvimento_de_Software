@@ -22,6 +22,7 @@ services:
     environment:
       DATABASE_URL: postgresql://kairos:KairosSecurePassword@db:5432/kairos_db
       JWT_SECRET: dev-only-secret-change-me
+      ENCRYPTION_KEY: acU0DeyQ4joTjkvI8NTE4TfV-TGgmUNdn77FqMmmwiA=
     ports:
       - "8000-8002:8000"
     depends_on:
