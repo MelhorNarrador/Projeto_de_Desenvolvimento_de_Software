@@ -29,7 +29,7 @@ async function api(path, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   const data = await response.json().catch(() => null);
-  if (response.status === 401 && token) logout();
+  if (response.status === 401 && path !== "/login") logout();
   if (!response.ok) throw new Error(typeof data?.detail === "string" ? data.detail : response.statusText);
   return data;
 }
@@ -43,7 +43,10 @@ function connectLive(districtId, onChange) {
   const open = () => {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/api/ws?district_id=${districtId}`);
-    ws.onopen = changed;
+    ws.onopen = () => {
+      ws.send(session()?.access_token ?? "");
+      changed();
+    };
     ws.onmessage = changed;
     ws.onclose = () => setTimeout(open, 2000);
   };

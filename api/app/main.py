@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app.ai import astar
-from app.auth import create_token, current_user
+from app.auth import check_district, create_token, current_user, decode_token, require_role
 from app.db import pool
 from app import dispatch
 from app import realtime
@@ -39,6 +39,14 @@ async def health():
 @app.websocket("/ws")
 async def live(websocket: WebSocket, district_id: int):
     await websocket.accept()
+    try:
+        user = decode_token(await asyncio.wait_for(websocket.receive_text(), 10))
+        check_district(user, district_id)
+    except WebSocketDisconnect:
+        return
+    except (HTTPException, asyncio.TimeoutError):
+        await websocket.close(code=1008)
+        return
     realtime.clients.setdefault(district_id, set()).add(websocket)
     try:
         while True:
@@ -48,7 +56,7 @@ async def live(websocket: WebSocket, district_id: int):
     finally:
         realtime.clients[district_id].discard(websocket)
 
-@app.get("/districts")
+@app.get("/districts", dependencies=[Depends(current_user)])
 async def list_districts():
     async with pool.connection() as conn:
         cur = await conn.execute(
@@ -62,7 +70,8 @@ async def list_districts():
 
 
 @app.get("/units")
-async def list_units(district_id: int):
+async def list_units(district_id: int, user: dict = Depends(current_user)):
+    check_district(user, district_id)
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -78,7 +87,8 @@ async def list_units(district_id: int):
 
 
 @app.get("/incidents")
-async def list_incidents(district_id: int):
+async def list_incidents(district_id: int, user: dict = Depends(require_role("operator", "admin"))):
+    check_district(user, district_id)
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -94,12 +104,20 @@ async def list_incidents(district_id: int):
 
 
 @app.get("/incidents/{incident_id}")
-async def get_incident(incident_id: int):
+async def get_incident(incident_id: int, user: dict = Depends(current_user)):
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT * FROM incident WHERE id = %s", (incident_id,))
         incident = await cur.fetchone()
         if incident is None:
             raise HTTPException(status_code=404, detail="Incident not found")
+        if user["role"] == "crew":
+            cur = await conn.execute(
+                "SELECT 1 FROM unit WHERE user_id = %s AND incident_id = %s", (user["id"], incident_id)
+            )
+            if await cur.fetchone() is None:
+                raise HTTPException(status_code=403, detail="Not your mission")
+        else:
+            check_district(user, incident["district_id"])
         return incident
 
 
@@ -130,8 +148,6 @@ async def me(user: dict = Depends(current_user)):
 
 
 class IncidentCreate(BaseModel):
-    district_id: int
-    created_by: int  # TEMPORARY
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     address: str | None = None
@@ -142,7 +158,10 @@ class IncidentCreate(BaseModel):
 
 
 @app.post("/incidents", status_code=201)
-async def create_incident(body: IncidentCreate, background: BackgroundTasks):
+async def create_incident(
+    body: IncidentCreate, background: BackgroundTasks, user: dict = Depends(require_role("operator"))
+):
+    params = body.model_dump() | {"district_id": user["district_id"], "created_by": user["id"]}
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -153,41 +172,43 @@ async def create_incident(body: IncidentCreate, background: BackgroundTasks):
             ON CONFLICT (idempotency_key) DO NOTHING
             RETURNING *
             """,
-            body.model_dump(),
+            params,
         )
         incident = await cur.fetchone()
         if incident is None:
-            cur = await conn.execute("SELECT * FROM incident WHERE idempotency_key = %s", (body.idempotency_key,))
-            return await cur.fetchone()
+            cur = await conn.execute(
+                "SELECT * FROM incident WHERE idempotency_key = %s AND district_id = %s",
+                (body.idempotency_key, user["district_id"]),
+            )
+            incident = await cur.fetchone()
+            if incident is None:
+                raise HTTPException(status_code=409, detail="Idempotency key already used")
+            return incident
 
         await conn.execute(
             "INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES (%s, %s, %s, %s)",
-            (body.created_by, "create", "incident", incident["id"]),
+            (user["id"], "create", "incident", incident["id"]),
         )
 
-    background.add_task(dispatch.request_dispatch, body.district_id)
+    background.add_task(dispatch.request_dispatch, user["district_id"])
     return incident
 
 
-class ShiftStart(BaseModel):
-    app_user_id: int
-
-
 @app.post("/units/{unit_id}/start-shift", status_code=200)
-async def start_shift(unit_id: int, body: ShiftStart, background: BackgroundTasks):
+async def start_shift(unit_id: int, background: BackgroundTasks, user: dict = Depends(require_role("crew"))):
     async with pool.connection() as conn:
         cur = await conn.execute(
         "UPDATE unit SET status = 'available', updated_at = NOW(), user_id = %s "
-        "WHERE id = %s AND user_id IS NULL "
-        "RETURNING *", 
-        (body.app_user_id, unit_id),
+        "WHERE id = %s AND user_id IS NULL AND district_id = %s "
+        "RETURNING *",
+        (user["id"], unit_id, user["district_id"]),
         )
         shift = await cur.fetchone()
         if shift is None:
             raise HTTPException(status_code=409, detail="Unit is already assigned or does not exist")
         await conn.execute(
             "INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES (%s, %s, %s, %s)",
-            (body.app_user_id, "start_shift", "unit", unit_id),
+            (user["id"], "start_shift", "unit", unit_id),
         )
 
     background.add_task(dispatch.request_dispatch, shift["district_id"])
@@ -195,7 +216,7 @@ async def start_shift(unit_id: int, body: ShiftStart, background: BackgroundTask
 
 
 @app.post("/units/{unit_id}/end-shift")
-async def end_shift(unit_id: int, body: ShiftStart):
+async def end_shift(unit_id: int, user: dict = Depends(require_role("crew"))):
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -203,7 +224,7 @@ async def end_shift(unit_id: int, body: ShiftStart):
             WHERE id = %s AND user_id = %s AND status = 'available'
             RETURNING *
             """,
-            (unit_id, body.app_user_id),
+            (unit_id, user["id"]),
         )
         unit = await cur.fetchone()
         if unit is None:
@@ -211,20 +232,19 @@ async def end_shift(unit_id: int, body: ShiftStart):
 
         await conn.execute(
             "INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES (%s, %s, %s, %s)",
-            (body.app_user_id, "end_shift", "unit", unit_id),
+            (user["id"], "end_shift", "unit", unit_id),
         )
 
         return unit
 
 
 class PositionUpdate(BaseModel):
-    app_user_id: int  # TEMPORARY
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
 
 
 @app.patch("/units/{unit_id}/position")
-async def update_position(unit_id: int, body: PositionUpdate):
+async def update_position(unit_id: int, body: PositionUpdate, user: dict = Depends(require_role("crew"))):
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -233,7 +253,7 @@ async def update_position(unit_id: int, body: PositionUpdate):
             WHERE id = %s AND user_id = %s
             RETURNING *
             """,
-            (body.latitude, body.longitude, unit_id, body.app_user_id),
+            (body.latitude, body.longitude, unit_id, user["id"]),
         )
         unit = await cur.fetchone()
         if unit is None:
@@ -242,7 +262,6 @@ async def update_position(unit_id: int, body: PositionUpdate):
 
 
 class StatusChange(BaseModel):
-    app_user_id: int  # TEMPORARY
     status: Literal["en_route", "on_scene", "available"]
 
 
@@ -250,10 +269,12 @@ PREVIOUS_STATUS = {"en_route": "assigned", "on_scene": "en_route", "available": 
 
 
 @app.patch("/units/{unit_id}/status")
-async def change_status(unit_id: int, body: StatusChange, background: BackgroundTasks):
+async def change_status(
+    unit_id: int, body: StatusChange, background: BackgroundTasks, user: dict = Depends(require_role("crew"))
+):
     params = {
         "unit_id": unit_id,
-        "user_id": body.app_user_id,
+        "user_id": user["id"],
         "status": body.status,
         "previous": PREVIOUS_STATUS[body.status],
         "mission_done": body.status == "available",
@@ -296,7 +317,7 @@ async def change_status(unit_id: int, body: StatusChange, background: Background
 
         await conn.execute(
             "INSERT INTO audit_log (user_id, action, entity, entity_id, details) VALUES (%s, %s, %s, %s, %s)",
-            (body.app_user_id, "change_status", "unit", unit_id, Jsonb({"status": body.status})),
+            (user["id"], "change_status", "unit", unit_id, Jsonb({"status": body.status})),
         )
 
     if body.status == "available":
@@ -305,11 +326,12 @@ async def change_status(unit_id: int, body: StatusChange, background: Background
 
 
 @app.get("/units/{unit_id}/route")
-async def unit_route(unit_id: int):
+async def unit_route(unit_id: int, user: dict = Depends(current_user)):
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
-            SELECT u.latitude, u.longitude, i.latitude AS incident_lat, i.longitude AS incident_lon
+            SELECT u.latitude, u.longitude, u.user_id, u.district_id,
+                   i.latitude AS incident_lat, i.longitude AS incident_lon
             FROM unit u JOIN incident i ON i.id = u.incident_id
             WHERE u.id = %s
             """,
@@ -318,5 +340,10 @@ async def unit_route(unit_id: int):
         row = await cur.fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Unit has no mission")
+    if user["role"] == "crew":
+        if row["user_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Not your unit")
+    else:
+        check_district(user, row["district_id"])
     seconds, route = await asyncio.to_thread(astar.travel_time, dispatch.GRAPH, (row["latitude"], row["longitude"]), (row["incident_lat"], row["incident_lon"]))
     return {"seconds": seconds, "route": route}

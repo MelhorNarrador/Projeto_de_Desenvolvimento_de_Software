@@ -24,18 +24,16 @@ async function act(promise) {
   refresh();
 }
 
-const body = (extra = {}) => ({ app_user_id: user.id, ...extra });
-
 function startShift(unitId) {
-  act(api(`/units/${unitId}/start-shift`, { method: "POST", body: body() }));
+  act(api(`/units/${unitId}/start-shift`, { method: "POST" }));
 }
 
 function endShift() {
-  act(api(`/units/${myUnit.id}/end-shift`, { method: "POST", body: body() }));
+  act(api(`/units/${myUnit.id}/end-shift`, { method: "POST" }));
 }
 
 function setStatus(status) {
-  act(api(`/units/${myUnit.id}/status`, { method: "PATCH", body: body({ status }) }));
+  act(api(`/units/${myUnit.id}/status`, { method: "PATCH", body: { status } }));
 }
 
 // The browser only reports a position on start and when it changes, so keep the last one
@@ -46,7 +44,7 @@ let sentPosition = null;
 function sendPosition() {
   if (!myUnit || !lastPosition || lastPosition === sentPosition) return;
   sentPosition = lastPosition;
-  api(`/units/${myUnit.id}/position`, { method: "PATCH", body: body(lastPosition) }).catch(() => {});
+  api(`/units/${myUnit.id}/position`, { method: "PATCH", body: lastPosition }).catch(() => {});
 }
 
 // Demo: clicking the map moves the vehicle there and stops using the real GPS.

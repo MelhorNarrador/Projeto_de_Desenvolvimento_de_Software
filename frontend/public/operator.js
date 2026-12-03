@@ -59,8 +59,6 @@ $("create").onclick = async () => {
     const incident = await api("/incidents", {
       method: "POST",
       body: {
-        district_id: user.district_id,
-        created_by: user.id,
         ...picked,
         address: $("address").value,
         victim_name: $("victim").value || null,
