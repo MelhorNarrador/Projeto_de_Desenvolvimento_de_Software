@@ -21,6 +21,7 @@ services:
     build: ./api
     environment:
       DATABASE_URL: postgresql://kairos:KairosSecurePassword@db:5432/kairos_db
+      JWT_SECRET: dev-only-secret-change-me
     ports:
       - "8000-8002:8000"
     depends_on:

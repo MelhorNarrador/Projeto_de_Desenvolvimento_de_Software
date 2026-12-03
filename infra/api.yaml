@@ -23,6 +23,11 @@ spec:
                 secretKeyRef:
                   name: kairos-db-app
                   key: uri
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: kairos-jwt
+                  key: secret
           readinessProbe:
             httpGet:
               path: /health

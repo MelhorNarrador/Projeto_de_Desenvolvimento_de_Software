@@ -5,11 +5,12 @@ from typing import Literal
 from uuid import UUID
 
 import bcrypt
-from fastapi import FastAPI, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends, WebSocket, WebSocketDisconnect
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app.ai import astar
+from app.auth import create_token, current_user
 from app.db import pool
 from app import dispatch
 from app import realtime
@@ -119,7 +120,13 @@ async def login(body: Login):
         raise HTTPException(status_code=401, detail="Wrong email or password")
     return {
         "user": {"id": user["id"], "name": user["name"], "role": user["role"], "district_id": user["district_id"]},
+        "access_token": create_token(user),
     }
+
+
+@app.get("/me")
+async def me(user: dict = Depends(current_user)):
+    return user
 
 
 class IncidentCreate(BaseModel):
