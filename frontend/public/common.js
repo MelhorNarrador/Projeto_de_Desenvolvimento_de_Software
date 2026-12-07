@@ -48,7 +48,7 @@ function connectLive(districtId, onChange) {
       changed();
     };
     ws.onmessage = changed;
-    ws.onclose = () => setTimeout(open, 2000);
+    ws.onclose = () => setTimeout(open, 2000); 
   };
   open();
   setInterval(onChange, POLL_MS);

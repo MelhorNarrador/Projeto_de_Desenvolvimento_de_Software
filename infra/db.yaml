@@ -4,6 +4,7 @@ metadata:
   name: kairos-db
 spec:
   instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.4
   affinity:
     podAntiAffinityType: required
   postgresql:

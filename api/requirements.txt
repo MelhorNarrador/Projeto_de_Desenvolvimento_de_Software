@@ -1,8 +1,8 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-psycopg[binary]==3.2.3
-psycopg-pool==3.2.4
+fastapi==0.165.2
+starlette==1.10.0
+uvicorn[standard]==0.56.0
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
 bcrypt==4.2.1
-pyjwt==2.10.1
-cryptography==44.0.0
-
+pyjwt==2.15.1
+cryptography==51.0.1
