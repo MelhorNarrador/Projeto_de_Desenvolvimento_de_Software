@@ -14,13 +14,25 @@ N = int(sys.argv[1]) if len(sys.argv) > 1 else 20
 DISTRICT = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 PORTS = [8000, 8001, 8002]
 AREA = {1: (38.70, 38.79, -9.22, -9.10), 2: (38.52, 38.68, -9.18, -8.88)}
+OPERATOR = {1: "operator.lx@kairos.pt", 2: "operator.st@kairos.pt"}
+
+
+def login():
+    req = urllib.request.Request(
+        f"http://localhost:{PORTS[0]}/login",
+        data=json.dumps({"email": OPERATOR[DISTRICT], "password": "kairos123"}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req) as resp:
+        return json.loads(resp.read())["access_token"]
+
+
+TOKEN = login()
 
 
 def create(i):
     south, north, west, east = AREA[DISTRICT]
     body = {
-        "district_id": DISTRICT,
-        "created_by": 2 if DISTRICT == 1 else 3,
         "latitude": random.uniform(south, north),
         "longitude": random.uniform(west, east),
         "severity": random.randint(3, 5),
@@ -29,7 +41,7 @@ def create(i):
     req = urllib.request.Request(
         f"http://localhost:{PORTS[i % len(PORTS)]}/incidents",
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
     )
     with urllib.request.urlopen(req) as resp:
         return resp.status

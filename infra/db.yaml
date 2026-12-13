@@ -5,6 +5,11 @@ metadata:
 spec:
   instances: 3
   imageName: ghcr.io/cloudnative-pg/postgresql:17.4
+  primaryUpdateMethod: switchover
+  primaryLease:
+    leaseDurationSeconds: 5
+    renewDeadlineSeconds: 4
+    retryPeriodSeconds: 1
   affinity:
     podAntiAffinityType: required
   postgresql:
