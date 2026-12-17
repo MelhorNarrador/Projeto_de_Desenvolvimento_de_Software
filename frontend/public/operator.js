@@ -51,21 +51,36 @@ async function search(q) {
   }
 }
 
+const RETRY_MS = 3000;
+const RETRY_FOR_MS = 180000;
+const isTemporary = (err) => !err.status || err.status >= 500;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function postIncident(body) {
+  const giveUpAt = Date.now() + RETRY_FOR_MS;
+  for (;;) {
+    try {
+      return await api("/incidents", { method: "POST", body });
+    } catch (err) {
+      if (!isTemporary(err) || Date.now() > giveUpAt) throw err;
+      $("message").textContent = "Server temporarily unavailable. Retrying automatically...";
+      await sleep(RETRY_MS);
+    }
+  }
+}
+
 $("create").onclick = async () => {
   if (!picked) return ($("message").textContent = "Choose an address from the list first.");
   $("create").disabled = true;
   $("message").textContent = "Creating...";
   try {
-    const incident = await api("/incidents", {
-      method: "POST",
-      body: {
-        ...picked,
-        address: $("address").value,
-        victim_name: $("victim").value || null,
-        description: $("description").value || null,
-        severity: Number($("severity").value),
-        idempotency_key: formKey,
-      },
+    const incident = await postIncident({
+      ...picked,
+      address: $("address").value,
+      victim_name: $("victim").value || null,
+      description: $("description").value || null,
+      severity: Number($("severity").value),
+      idempotency_key: formKey,
     });
     formKey = newKey();
     $("message").textContent = `Incident #${incident.id} created.`;

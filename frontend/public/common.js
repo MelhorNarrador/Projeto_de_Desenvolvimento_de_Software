@@ -30,7 +30,11 @@ async function api(path, options = {}) {
   });
   const data = await response.json().catch(() => null);
   if (response.status === 401 && path !== "/login") logout();
-  if (!response.ok) throw new Error(typeof data?.detail === "string" ? data.detail : response.statusText);
+  if (!response.ok) {
+    const error = new Error(typeof data?.detail === "string" ? data.detail : response.statusText);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 //------------------NOT AI WRITEN ------------------
